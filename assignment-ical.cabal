@@ -1,0 +1,58 @@
+cabal-version:       3.0
+-- This file configures the Haskell build tool Cabal,
+-- e.g. setting which Haskell libraries are available.
+
+-- We recommend not adding any extra dependencies.
+-- The exercises can be solved without touching this file.
+
+name:                assignment-ical
+version:             0.2026.2.0
+
+common config
+  default-language:   GHC2024
+  build-depends:
+    , base
+    , containers
+
+library
+  import: config
+  exposed-modules:
+    ICal.Calendar
+    ICal.DateTime
+    ICal.Features
+    ParseLib.Core
+    ParseLib.Derived
+  hs-source-dirs: src/
+
+executable assignment-ical
+  import: config
+  build-depends: assignment-ical
+  hs-source-dirs: exe/
+  main-is: Main.hs
+
+test-suite autotester
+  import: config
+  build-depends:
+    , assignment-ical
+    , time
+  hs-source-dirs:
+    test/
+    src/
+  other-modules:
+    ICal.Calendar
+    ICal.DateTime
+    ICal.Features
+    ParseLib.Core
+    ParseLib.Derived
+    ICalTest.AstTest.Main
+    ICalTest.AstTest.Classes
+    ICalTest.AstTest.Instances
+    ICalTest.CalendarTest
+    ICalTest.DateTimeSafe
+    ICalTest.DateTimeTest
+    ICalTest.FeaturesTest
+    ICalTest.Grading
+    ICalTest.SafeRun
+    ICalTest.Timeout
+  type: exitcode-stdio-1.0
+  main-is: Main.hs

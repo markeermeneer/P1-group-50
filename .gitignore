@@ -1,0 +1,5 @@
+.direnv/
+dist-newstyle/
+.stack-work/
+result
+report.txt
