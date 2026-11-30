@@ -112,4 +112,22 @@ parsePrint s = fmap printDateTime (run parseDateTime s)
 
 -- Exercise 5
 checkDateTime :: DateTime -> Bool
-checkDateTime = undefined
+checkDateTime (DateTime d t u) = checkDate d && checkTime t 
+
+checkDate :: Date -> Bool 
+checkDate (Date y m d) = checkMonth (runMonth m) && checkDay (runDay d) (runMonth m) (runYear y)
+  where 
+    checkMonth month = 00 < month && month <= 12
+    checkDay day month year
+      | month == 02 && isGapYear year = 00 < day && day <= 29
+      | month == 02 = 00 < day && day <= 28 
+      | month `elem` [04, 06, 09, 11] = 00 < day && day <= 30
+      | otherwise = 00 < day && day <= 31
+    isGapYear year = year `mod` 400 == 0 || (year `mod` 4 == 0 && year `mod` 100 /= 0)
+
+checkTime :: Time -> Bool 
+checkTime (Time h m s) = checkHour (runHour h) && checkMinute (runMinute m) && checkSecond (runSecond s)
+  where 
+    checkHour hour = 00 <= hour && hour <= 24
+    checkMinute minute = 00 <= minute && minute <= 59 
+    checkSecond second = 00 <= second && second <= 59
