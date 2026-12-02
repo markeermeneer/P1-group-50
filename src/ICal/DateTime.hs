@@ -80,9 +80,9 @@ parseUtc = (True <$ symbol 'Z') <<|> pure False
 
 -- Exercise 2
 run :: Parser a b -> [a] -> Maybe b
-run p xs = case [x | (x, []) <- parse p xs] of 
+run p xs = case parse (p <* eof) xs of 
   [] -> Nothing 
-  x : _ -> Just x 
+  (x, _) : _ -> Just x 
 
 
 -- Exercise 3
