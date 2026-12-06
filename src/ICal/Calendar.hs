@@ -61,28 +61,52 @@ lexToken =
     , lexLocation
     ]
 
+-- would like to use <|> here, but its not imported, and not sure if im allowed to import.
+lineEnding :: Parser Char String
+lineEnding = choice [token "\r\n", token "\n"]
+
 -- here we define lexers with no input or hardcoded input
 lexAbstract :: String -> Token -> Parser Char Token
-lexAbstract input result = result <$ token input 
+lexAbstract input result = result <$ (token input <* lineEnding)
 
 lexBeginCalendar :: Parser Char Token
-lexBeginCalendar = lexAbstract "BEGIN:VCALENDAR\r\n" TokenBeginCalendar
+lexBeginCalendar = lexAbstract "BEGIN:VCALENDAR" TokenBeginCalendar
 
 lexEndCalendar :: Parser Char Token
-lexEndCalendar = lexAbstract "END:VCALENDAR\r\n" TokenEndCalendar
+lexEndCalendar = lexAbstract "END:VCALENDAR" TokenEndCalendar
 
 lexBeginEvent :: Parser Char Token
-lexBeginEvent = lexAbstract "BEGIN:VEVENT\r\n" TokenBeginEvent
+lexBeginEvent = lexAbstract "BEGIN:VEVENT" TokenBeginEvent
 
 lexEndEvent :: Parser Char Token
-lexEndEvent = lexAbstract "END:VEVENT\r\n" TokenEndEvent
+lexEndEvent = lexAbstract "END:VEVENT" TokenEndEvent
 
 lexVersion :: Parser Char Token
-lexVersion = lexAbstract "VERSION:2.0\r\n" (TokenVersion "2.0")
+lexVersion = lexAbstract "VERSION:2.0" (TokenVersion "2.0")
 
 -- here we define all lexers that take text input 
 lexTextGeneral :: String -> (String -> Token) -> Parser Char Token
-lexTextGeneral prefix constructor = constructor <$> (token prefix *> greedy (satisfy (/= '\r')) <* token "\r\n")
+lexTextGeneral prefix constructor = constructor <$> (token prefix *> logicalText)
+
+-- check for multiple lines
+logicalText :: Parser Char String
+logicalText = do
+  firstLine <- readText
+  followingLines <- many readFoldedLine
+  lineEnding
+  pure (firstLine ++ concat followingLines)
+
+readText :: Parser Char String
+readText = greedy (satisfy isTextChar)
+
+readFoldedLine :: Parser Char String
+readFoldedLine = do
+  lineEnding
+  symbol ' '
+  readText
+
+isTextChar :: Char -> Bool
+isTextChar c = c /= '\r' && c /= '\n'
 
 lexProdId :: Parser Char Token
 lexProdId = lexTextGeneral "PRODID:" TokenProdId
@@ -101,7 +125,7 @@ lexLocation = lexTextGeneral "LOCATION:" TokenLocation
 
 -- here we define lexers with DateTime input 
 lexDateTimeGeneral :: String -> (DateTime -> Token) -> Parser Char Token
-lexDateTimeGeneral prefix constructor = constructor <$> (token prefix *> parseDateTime <* token "\r\n")
+lexDateTimeGeneral prefix constructor = constructor <$> (token prefix *> parseDateTime <* lineEnding)
 
 lexDtStamp :: Parser Char Token
 lexDtStamp = lexDateTimeGeneral "DTSTAMP:" TokenDtStamp
@@ -113,25 +137,65 @@ lexDtEnd :: Parser Char Token
 lexDtEnd = lexDateTimeGeneral "DTEND:" TokenDtEnd
 
 parseCalendar :: Parser Token Calendar
-parseCalendar =
-  Calendar
-    <$> (parseBeginCalendar *> parseProdId)
-    <*> parseVersion
-    <*> many parseEvent
-    <* parseEndCalendar
+parseCalendar = do
+  parseBeginCalendar
+  header <- many (satisfy isCalendarProperty)
+  parsedEvents <- many parseEvent
+  parseEndCalendar
+  case (exactlyOne getProdId header, exactlyOne getVersion header) of
+    (Just productId, Just calendarVersion) ->
+      pure (Calendar productId calendarVersion parsedEvents)
+    _ -> empty
 
--- a seperate parser that parses all event related 
 parseEvent :: Parser Token Event
-parseEvent =
-  Event
-    <$> (parseBeginEvent *> parseUid)
-    <*> parseDtStamp
-    <*> parseDtStart
-    <*> parseDtEnd
-    <*> option (Just <$> parseDescription) Nothing
-    <*> option (Just <$> parseSummary) Nothing
-    <*> option (Just <$> parseLocation) Nothing
-    <* parseEndEvent
+parseEvent = do
+  parseBeginEvent
+  properties <- many (satisfy isEventProperty)
+  parseEndEvent
+  case
+      ( exactlyOne getUid properties
+      , exactlyOne getDtStamp properties
+      , exactlyOne getDtStart properties
+      , exactlyOne getDtEnd properties
+      , atMostOne getDescription properties
+      , atMostOne getSummary properties
+      , atMostOne getLocation properties
+      ) of
+    (Just eventUid, Just stamp, Just start, Just end, Just desc, Just summ, Just loc) ->
+      pure (Event eventUid stamp start end desc summ loc)
+    _ -> empty
+
+isCalendarProperty :: Token -> Bool
+isCalendarProperty property =
+  case property of
+    TokenProdId _ -> True
+    TokenVersion _ -> True
+    _ -> False
+
+isEventProperty :: Token -> Bool
+isEventProperty property =
+  case property of
+    TokenUid _ -> True
+    TokenDtStamp _ -> True
+    TokenDtStart _ -> True
+    TokenDtEnd _ -> True
+    TokenDescription _ -> True
+    TokenSummary _ -> True
+    TokenLocation _ -> True
+    _ -> False
+
+exactlyOne :: (Token -> Maybe a) -> [Token] -> Maybe a
+exactlyOne getValue properties =
+  case [value | Just value <- map getValue properties] of
+    [value] -> Just value
+    _ -> Nothing
+
+atMostOne :: (Token -> Maybe a) -> [Token] -> Maybe (Maybe a)
+atMostOne getValue properties =
+  case [value | Just value <- map getValue properties] of
+    [] -> Just Nothing
+    [value] -> Just (Just value)
+    _ -> Nothing
 
 -- here we define parsers with empty results/results we dont want 
 parseBeginCalendar :: Parser Token ()
@@ -230,4 +294,42 @@ parseCalendar' s = run lexCalendar s >>= run parseCalendar
 
 -- Exercise 8
 printCalendar :: Calendar -> String
-printCalendar = undefined
+printCalendar calendar =
+  "BEGIN:VCALENDAR\r\n"
+  ++ printTextProperty "PRODID:" (prodid calendar)
+  ++ printTextProperty "VERSION:" (version calendar)
+  ++ concatMap printEvent (events calendar)
+  ++ "END:VCALENDAR\r\n"
+
+-- 42 chars at first line, 41 at every line thereafter since it starts with a space (by crlf rule)
+limitLine :: String -> String
+limitLine [] = ""
+limitLine s =
+  let (first, rest) = splitAt 42 s
+  in first ++ foldRest rest
+  where
+    foldRest [] = ""
+    foldRest xs =
+      let (part, rest) = splitAt 41 xs
+      in "\r\n " ++ part ++ foldRest rest
+
+-- helper text
+printTextProperty :: String -> String -> String
+printTextProperty prefix value = limitLine (prefix ++ value) ++ "\r\n"
+
+-- helper dt 
+printDateTimeProperty :: String -> DateTime -> String
+printDateTimeProperty prefix dt = prefix ++ printDateTime dt ++ "\r\n"
+
+-- event, using text and dt helpers
+printEvent :: Event -> String
+printEvent event =
+  "BEGIN:VEVENT\r\n"
+  ++ printTextProperty "UID:" (uid event)
+  ++ printDateTimeProperty "DTSTAMP:" (dtstamp event)
+  ++ printDateTimeProperty "DTSTART:" (dtstart event)
+  ++ printDateTimeProperty "DTEND:" (dtend event)
+  ++ maybe "" (printTextProperty "DESCRIPTION:") (description event)
+  ++ maybe "" (printTextProperty "SUMMARY:") (summary event)
+  ++ maybe "" (printTextProperty "LOCATION:") (location event)
+  ++ "END:VEVENT\r\n"
